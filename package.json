@@ -1,0 +1,32 @@
+{
+  "name": "backend-barbearia",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/agendamento.test.cjs",
+    "db:cadastrar-gestor": "node --env-file=.env.setup scripts/cadastrar-gestor.cjs",
+    "db:verificar": "node --env-file-if-exists=.env scripts/verificar-conexao.cjs",
+    "db:preparar-loja": "node --env-file-if-exists=.env.setup scripts/preparar-loja.cjs",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "sam:preparar": "node scripts/preparar-sam.cjs && tsc --outDir .sam-src/dist",
+    "sam:build": "npm run sam:preparar && sam build",
+    "sam:configurar": "node --env-file=.env scripts/configurar-sam.cjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-ssm": "^3.1187.0",
+    "@codegenie/serverless-express": "^4.17.0",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^10.6.5",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.0",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "typescript": "^5.9.0"
+  },
+  "version": "0.1.0"
+}

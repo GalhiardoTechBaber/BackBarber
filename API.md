@@ -1,0 +1,70 @@
+# API da barbearia
+
+Prefixo local pelo Vite: `/api/lojas/estacao11.test`. Use o domínio cadastrado para outras lojas. Envie JSON nas escritas. Datas de agenda usam `AAAA-MM-DD` no fuso da loja. Instantes de reserva usam ISO UTC com sufixo `Z`. Dinheiro é representado em centavos.
+
+## Acesso
+
+| Método e caminho | Dados ou finalidade |
+| --- | --- |
+| POST /clientes | Cadastro com nome, email, telefone, senha. Retorna id e token do cliente |
+| POST /clientes/login | email, senha. Retorna token do cliente |
+| GET /clientes/me | Perfil do cliente autenticado |
+| POST /login | Login da equipe com email e senha. Retorna token |
+| GET /gestao/me | Papel, usuário, profissional e loja da sessão da equipe |
+| POST /auth/recuperar | email e tipo (cliente ou equipe). Com SMTP configurado, retorna 202 para pedidos válidos |
+| POST /auth/redefinir | token e senha. Um link vale por 15 minutos e pode ser usado uma vez |
+
+As rotas privadas recebem `Authorization: Bearer TOKEN`. Cliente e equipe usam tokens com públicos diferentes. O servidor revalida a loja, a conta e a versão da senha. Sair no React significa descartar o token. A troca de senha invalida os tokens anteriores.
+
+**Primeiro gestor.** No arquivo privado `.env.setup`, acrescente `GESTOR_EMAIL` e `GESTOR_SENHA` (12 a 256 caracteres) para uma nova conta. Com o domínio da loja e a conexão administrativa já preenchidos, rode `npm run build` e `npm run db:cadastrar-gestor` dentro de `backend`. O acesso do barbeiro continua individual.
+
+**E-mail.** Quando houver provedor, configure `SMTP_URL`, `EMAIL_FROM` e `RESET_BASE_URL` no backend. A última variável é o endereço HTTPS da tela de nova senha. O link entrega `token` e `dominio` no fragmento da URL. A tela lê o fragmento e envia a nova senha por POST para o domínio indicado através da API. Enquanto o envio estiver desconfigurado, o pedido retorna 503.
+
+## Cliente e agenda
+
+| Método e caminho | Dados ou finalidade |
+| --- | --- |
+| GET /catalogo | Marca, contatos, serviços e profissionais da loja |
+| GET /horarios | Query com dia, profissionalId e servicoIds separados por vírgula |
+| POST /agendamentos | Agendamento de visitante com nome, telefone, email opcional, profissionalId, servicoIds e inicio |
+| POST /clientes/me/agendamentos | Reserva vinculada ao JWT do cliente com profissionalId, servicoIds (lista ordenada) e inicio |
+| GET /clientes/me/agendamentos | Histórico da própria conta |
+| GET /clientes/me/agendamentos/:id | Detalhes da própria reserva |
+| POST /clientes/me/agendamentos/:id/cancelar | Cancela uma reserva futura confirmada |
+| POST /clientes/me/agendamentos/:id/reagendar | profissionalId, servicoIds e inicio. Devolve o novo id. Um conflito preserva a reserva anterior |
+| GET /agenda?dia=AAAA-MM-DD | Agenda diária do barbeiro ou da loja para gestor |
+
+As reservas de visitante ficam disponíveis à equipe. Para mostrar o histórico privado de um cliente, crie a reserva por `/clientes/me/agendamentos`.
+
+## Equipe e gestão
+
+| Método e caminho | Acesso e finalidade |
+| --- | --- |
+| GET /gestao/agendamentos | Equipe. Filtros opcionais de, ate, status e busca por nome do cliente |
+| GET /gestao/agendamentos/:id | Equipe. Atendimento, itens, contato e pagamento |
+| POST /gestao/agendamentos | Gestor. Reserva com nome, telefone ou email, profissionalId, servicoIds e inicio |
+| POST /gestao/agendamentos/:id/cancelar ou /concluir | Equipe. Altera o estado de um atendimento confirmado |
+| POST /gestao/agendamentos/:id/reagendar | Equipe. Usa o mesmo corpo de reagendamento do cliente |
+| PUT /gestao/agendamentos/:id/pagamento | Gestor. Corpo com pago (booleano). Exige atendimento concluído |
+| GET ou POST /gestao/bloqueios | Equipe. Lista bloqueios ou cria um com profissionalId, inicio, fim e motivo |
+| DELETE /gestao/bloqueios/:id | Equipe. Libera o período |
+| GET ou POST /gestao/servicos | Gestor. Lista serviços ou cria com nome, descricao, preco_centavos e duracao_minutos. Aceita ativo e foto_path |
+| PUT /gestao/servicos/:id | Gestor. Salva a ficha completa, inclusive o estado ativo |
+| GET ou POST /gestao/profissionais | Gestor. Lista fichas ou cria com nome, email, senha, servicoIds, especialidade, ativo, horários e foto_path |
+| PUT /gestao/profissionais/:id | Gestor. Salva a ficha e a seleção de serviços. horários opcionais no campo horarios |
+| GET ou PUT /gestao/configuracoes | Gestor. Nome, telefone, endereco, fuso, cor_primaria e logo_path |
+| PUT /gestao/expediente | Gestor. Recebe horarios e opcionalmente aplicarAEquipe para substituir as escalas individuais |
+| GET /gestao/dashboard?dia=AAAA-MM-DD | Gestor. Quantidade, receita prevista e recebida, novos clientes e minutos de ocupação por profissional |
+
+O profissional só acessa os próprios atendimentos, bloqueios e resultados. Cada horário contém `dia_semana` (segunda = 1), `inicio` e `fim` em HH:MM. Uma pausa de almoço separa o dia em dois intervalos.
+
+## Financeiro e comissões
+
+| Método e caminho | Dados ou finalidade |
+| --- | --- |
+| PUT /gestao/profissionais/:id/comissao | Gestor. percentual entre 0 e 100, fixo_centavos inteiro. Vigência a partir do mês atual da loja |
+| GET /financeiro/comissoes?mes=AAAA-MM | Gestor vê a equipe. Barbeiro vê seu próprio resultado |
+
+O relatório usa o mês do atendimento no fuso da barbearia. Soma os serviços **concluídos e pagos**, aplica o percentual ao faturamento mensal e arredonda a comissão ao centavo antes de acrescentar o fixo. A taxa vigente é a última cadastrada até o mês consultado. Uma nova taxa neste mês preserva a taxa dos meses anteriores. Sem taxa cadastrada, percentual e fixo valem zero. A marcação de pagamento registra o recebimento no sistema.
+
+Respostas usuais incluem 400 para entrada inválida, 401 para sessão expirada, 403 para permissão, 404 para um registro fora do alcance do usuário e 409 para conflito de horário ou de estado.

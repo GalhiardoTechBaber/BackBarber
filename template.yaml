@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: API de agendamento e gestao de barbearias
+Parameters:
+  ConfigParameter:
+    Type: String
+    Default: /barbearia/producao/api
+    AllowedPattern: '/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*'
+    Description: Nome do SecureString com DATABASE_URL e JWT_SECRET
+  FrontendOrigins:
+    Type: String
+    Default: ''
+    Description: Origens HTTPS das lojas separadas por virgulas
+  ExecutionRoleArn:
+    Type: String
+    Default: ''
+    Description: ARN de um papel existente, como LabRole no Learner Lab
+Conditions:
+  CriarPapel: !Equals [!Ref ExecutionRoleArn, '']
+Resources:
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+  ApiExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: CriarPapel
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: LerConfiguracao
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ConfigParameter}'
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: nodejs24.x
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: .sam-src/
+      Handler: dist/lambda.handler
+      Runtime: nodejs24.x
+      Role: !If [CriarPapel, !GetAtt ApiExecutionRole.Arn, !Ref ExecutionRoleArn]
+      Architectures: [x86_64]
+      MemorySize: 512
+      Timeout: 25
+      LoggingConfig:
+        LogGroup: !Ref ApiLogs
+      Environment:
+        Variables:
+          CONFIG_PARAMETER: !Ref ConfigParameter
+          FRONTEND_ORIGINS: !Ref FrontendOrigins
+      Events:
+        ApiRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Method: ANY
+            Path: /api/{proxy+}
+            PayloadFormatVersion: '2.0'
+Outputs:
+  ApiUrl:
+    Description: Valor de VITE_API_URL no build do React
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api'
