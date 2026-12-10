@@ -1,5 +1,7 @@
 import type { PoolClient } from "pg";
 import type { Request } from "express";
+import { randomUUID } from "node:crypto";
+import { cookieSessao, sessaoAtiva } from "./sessao";
 import jwt from "jsonwebtoken";
 import { ErroHttp } from "./equipe";
 import { versaoSenha } from "./senhas";
@@ -14,6 +16,7 @@ export function tokenCliente(
     ...opcoes,
     algorithm: "HS256",
     expiresIn: "1h",
+    jwtid: randomUUID(),
     subject: cliente,
   });
 }
@@ -23,10 +26,11 @@ export async function clienteAtual(
   loja: string,
   segredo: string,
 ) {
+  const token = cookieSessao(req, "cliente");
   let claims;
   try {
     claims = jwt.verify(
-      req.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1] || "",
+      token,
       segredo,
       { ...opcoes, algorithms: ["HS256"] },
     );
@@ -41,7 +45,7 @@ export async function clienteAtual(
       [claims.sub],
     )
   ).rows[0];
-  if (!conta || versaoSenha(conta.senha_hash, segredo) !== claims.versao)
+  if (!conta || !(await sessaoAtiva(db, token)) || versaoSenha(conta.senha_hash, segredo) !== claims.versao)
     throw new ErroHttp(401, "Entre novamente.");
   return claims.sub;
 }
