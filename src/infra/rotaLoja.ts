@@ -1,5 +1,6 @@
 import type { Request, RequestHandler } from "express";
 import type { Pool, PoolClient } from "pg";
+import { cookieSessao } from "../auth/sessao";
 import { equipe, ErroHttp } from "../auth/equipe";
 
 export type Loja = { barbearia_id: string; nome: string; fuso: string };
@@ -60,7 +61,7 @@ export function rotasPrivadas(tx: Transacao, segredo: string) {
         const conta = await equipe(
           db,
           loja.barbearia_id,
-          req.get("authorization"),
+          cookieSessao(req, "equipe"),
           segredo,
         );
         if (acesso === "gestor" && conta.papel !== "gestor")

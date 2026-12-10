@@ -1,7 +1,9 @@
 import { Router } from "express";
 import type { Pool } from "pg";
 import { equipe, ErroHttp, login } from "../auth/equipe";
-import { AgendamentoService, diaValido, selecao } from "./AgendamentoService";
+import { cookieSessao, enviarCookie } from "../auth/sessao";
+import { limitar } from "../infra/limites";
+import { diaValido, selecao } from "./AgendamentoService";
 import { AgendamentoRepository } from "./AgendamentoRepository";
 
 import { transacaoLoja } from "../infra/rotaLoja";
@@ -10,9 +12,15 @@ import { gestaoAgenda } from "./gestaoAgenda";
 import { cadastros } from "../gestao/cadastros";
 import { financeiro } from "../gestao/financeiro";
 
-export function agendamentoRoutes(pool: Pool, segredo: string) {
+export function rotasBarbearia(pool: Pool, segredo: string) {
   const router = Router({ mergeParams: true });
   const porLoja = transacaoLoja(pool);
+  router.post(["/login", "/clientes/login"], limitar(porLoja, segredo, "login", 30, 10));
+  router.post("/clientes", limitar(porLoja, segredo, "cadastro", 12));
+  router.post("/auth/recuperar", limitar(porLoja, segredo, "recuperar", 12, 3));
+  router.post("/auth/redefinir", limitar(porLoja, segredo, "redefinir", 12));
+  router.post(["/agendamentos", "/clientes/me/agendamentos", "/clientes/me/agendamentos/:id/reagendar"],
+    limitar(porLoja, segredo, "reserva", 30));
   router.use(
     contasRoutes(porLoja, segredo),
     gestaoAgenda(porLoja, segredo),
@@ -40,14 +48,6 @@ export function agendamentoRoutes(pool: Pool, segredo: string) {
       ),
     );
   });
-  router.post("/agendamentos", async (req, res) => {
-    const reserva = await porLoja(req, (db) =>
-      new AgendamentoService(new AgendamentoRepository(db)).criar(
-        req.body ?? {},
-      ),
-    );
-    res.status(201).json(reserva);
-  });
   router.post("/login", async (req, res) => {
     const { email, senha } = req.body ?? {};
     if (
@@ -61,7 +61,8 @@ export function agendamentoRoutes(pool: Pool, segredo: string) {
     const token = await porLoja(req, (db, loja) =>
       login(db, loja.barbearia_id, email.trim(), senha, segredo),
     );
-    res.json({ token });
+    enviarCookie(req, res, "equipe", token);
+    res.sendStatus(204);
   });
   router.get("/agenda", async (req, res) => {
     const dia = diaValido(req.query.dia);
@@ -70,7 +71,7 @@ export function agendamentoRoutes(pool: Pool, segredo: string) {
         const conta = await equipe(
           db,
           loja.barbearia_id,
-          req.get("authorization"),
+          cookieSessao(req, "equipe"),
           segredo,
         );
         return new AgendamentoRepository(db).agenda(

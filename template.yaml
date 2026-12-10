@@ -22,6 +22,9 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: '$default'
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 50
+        ThrottlingBurstLimit: 100
   ApiLogs:
     Type: AWS::Logs::LogGroup
     Properties:

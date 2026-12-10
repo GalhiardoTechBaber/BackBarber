@@ -24,11 +24,10 @@ export class AgendamentoRepository {
       ORDER BY inicio`,[pro,ids,dia,fuso]);
     return rows.map(r=>r.inicio);
   }
-  async reservar(nome: string, telefone: string, pro: string, inicio: Date, ids: string[], email: string | null) {
-    const cliente = await this.db.query("INSERT INTO app.clientes(barbearia_id,nome,telefone,email) VALUES(app.loja_atual(),$1,$2,$3) RETURNING id",[nome,telefone,email]);
-    const reserva = await this.db.query("SELECT app.criar_agendamento($1,$2,$3,$4::uuid[]) AS id",
-      [cliente.rows[0].id,pro,inicio,ids]);
-    return (await this.db.query("SELECT id,inicio,fim,total_centavos FROM app.agendamentos WHERE id=$1",[reserva.rows[0].id])).rows[0];
+  async reservar(cliente: string, pro: string, inicio: Date, ids: string[]) {
+    const { rows } = await this.db.query("SELECT app.criar_agendamento($1,$2,$3,$4::uuid[]) AS id",
+      [cliente, pro, inicio, ids]);
+    return (await this.db.query("SELECT id,inicio,fim,total_centavos FROM app.agendamentos WHERE id=$1", [rows[0].id])).rows[0];
   }
   async agenda(dia: string, fuso: string, profissional: string | null) {
     return (await this.db.query(`SELECT a.id,a.inicio,a.fim,a.total_centavos,a.status,c.nome AS cliente,

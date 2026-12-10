@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { registrarSessao, sessaoAtiva } from "./sessao";
 import jwt from "jsonwebtoken";
 import type { PoolClient } from "pg";
 import { conferirSenha, versaoSenha } from "./senhas";
@@ -21,7 +23,7 @@ export async function login(
     .rows[0];
   if (!(await conferirSenha(senha, conta?.senha_hash)))
     throw new ErroHttp(401, "E-mail ou senha inválidos.");
-  return jwt.sign(
+  return registrarSessao(db, jwt.sign(
     {
       barbearia_id: loja,
       email,
@@ -31,20 +33,21 @@ export async function login(
     {
       ...parametros,
       algorithm: "HS256",
+      jwtid: randomUUID(),
       subject: conta.usuario_id,
       expiresIn: "1h",
     },
-  );
+  ));
 }
 export async function equipe(
   db: PoolClient,
   loja: string,
-  header: string | undefined,
+  token: string,
   segredo: string,
 ) {
   let claims;
   try {
-    claims = jwt.verify(header?.match(/^Bearer (\S+)$/i)?.[1] || "", segredo, {
+    claims = jwt.verify(token, segredo, {
       ...parametros,
       algorithms: ["HS256"],
     });
@@ -63,6 +66,7 @@ export async function equipe(
   ).rows[0];
   if (
     !conta ||
+    !(await sessaoAtiva(db, token)) ||
     conta.usuario_id !== claims.sub ||
     versaoSenha(conta.senha_hash, segredo) !== claims.versao
   )

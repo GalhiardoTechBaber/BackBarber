@@ -6,15 +6,19 @@ Prefixo local pelo Vite: `/api/lojas/estacao11.test`. Use o domínio cadastrado 
 
 | Método e caminho | Dados ou finalidade |
 | --- | --- |
-| POST /clientes | Cadastro com nome, email, telefone, senha. Retorna id e token do cliente |
-| POST /clientes/login | email, senha. Retorna token do cliente |
+| POST /clientes | Cadastro com nome, email, telefone, senha. Abre a sessão e retorna o id |
+| POST /clientes/login | email, senha. Abre a sessão de cliente (204) |
 | GET /clientes/me | Perfil do cliente autenticado |
-| POST /login | Login da equipe com email e senha. Retorna token |
+| POST /login | Login da equipe com email e senha. Abre a sessão de equipe (204) |
 | GET /gestao/me | Papel, usuário, profissional e loja da sessão da equipe |
 | POST /auth/recuperar | email e tipo (cliente ou equipe). Com SMTP configurado, retorna 202 para pedidos válidos |
 | POST /auth/redefinir | token e senha. Um link vale por 15 minutos e pode ser usado uma vez |
 
-As rotas privadas recebem `Authorization: Bearer TOKEN`. Cliente e equipe usam tokens com públicos diferentes. O servidor revalida a loja, a conta e a versão da senha. Sair no React significa descartar o token. A troca de senha invalida os tokens anteriores.
+O navegador envia o cookie de sessão com `credentials: "include"`. O JWT tem validade de uma hora. A API emite um cookie `__Host-` por perfil e domínio da loja, com `HttpOnly`, `Secure`, `SameSite=None` e `Partitioned` para o React publicado em um site diferente da API. O backend confere a sessão no banco, o vínculo com a loja e a versão da senha. `GET /auth/sessao` indica os perfis conectados. `POST /auth/sair/cliente` e `POST /auth/sair/equipe` revogam a sessão correspondente.
+
+Para escritas, envie a origem cadastrada em `FRONTEND_ORIGINS` e o cabeçalho `X-Barbearia-CSRF: 1`. O React já faz isso. O servidor confere também o domínio da loja. Ao usar o proxy local do Vite, abra `http://localhost:5173`.
+
+Os limites compartilhados entre instâncias usam janelas de 10 minutos. Login permite 30 tentativas por IP e 10 por e-mail por loja, somando cliente e equipe. Cadastro e redefinição permitem 12 por IP cada. Recuperação permite 12 por IP e 3 por e-mail por loja. Criação e reagendamento pelo cliente compartilham 30 por IP. O excesso retorna 429 com `Retry-After` em segundos. O SAM também configura o API Gateway com alvo de 50 requisições por segundo e rajada de 100 para a API.
 
 **Primeiro gestor.** No arquivo privado `.env.setup`, acrescente `GESTOR_EMAIL` e `GESTOR_SENHA` (12 a 256 caracteres) para uma nova conta. Com o domínio da loja e a conexão administrativa já preenchidos, rode `npm run build` e `npm run db:cadastrar-gestor` dentro de `backend`. O acesso do barbeiro continua individual.
 
@@ -26,15 +30,13 @@ As rotas privadas recebem `Authorization: Bearer TOKEN`. Cliente e equipe usam t
 | --- | --- |
 | GET /catalogo | Marca, contatos, serviços e profissionais da loja |
 | GET /horarios | Query com dia, profissionalId e servicoIds separados por vírgula |
-| POST /agendamentos | Agendamento de visitante com nome, telefone, email opcional, profissionalId, servicoIds e inicio |
+| POST /agendamentos | Atalho autenticado para POST /clientes/me/agendamentos. Usa o cliente da sessão |
 | POST /clientes/me/agendamentos | Reserva vinculada ao JWT do cliente com profissionalId, servicoIds (lista ordenada) e inicio |
 | GET /clientes/me/agendamentos | Histórico da própria conta |
 | GET /clientes/me/agendamentos/:id | Detalhes da própria reserva |
 | POST /clientes/me/agendamentos/:id/cancelar | Cancela uma reserva futura confirmada |
 | POST /clientes/me/agendamentos/:id/reagendar | profissionalId, servicoIds e inicio. Devolve o novo id. Um conflito preserva a reserva anterior |
 | GET /agenda?dia=AAAA-MM-DD | Agenda diária do barbeiro ou da loja para gestor |
-
-As reservas de visitante ficam disponíveis à equipe. Para mostrar o histórico privado de um cliente, crie a reserva por `/clientes/me/agendamentos`.
 
 ## Equipe e gestão
 

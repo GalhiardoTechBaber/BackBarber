@@ -11,7 +11,8 @@ import {
   instante,
   texto,
 } from "../infra/validacao";
-import { diaValido, selecao } from "./AgendamentoService";
+import { AgendamentoRepository } from "./AgendamentoRepository";
+import { AgendamentoService, diaValido } from "./AgendamentoService";
 
 const consulta = `SELECT a.id,a.inicio,a.fim,a.cliente_id,a.profissional_id,a.status,a.pago,a.total_centavos,
  c.nome AS cliente,c.telefone,c.email,p.nome AS profissional,
@@ -47,16 +48,7 @@ async function reservar(
   cliente: string,
   body: Record<string, unknown>,
 ) {
-  const { pro, ids } = selecao(body.profissionalId, body.servicoIds);
-  const inicio = instante(body.inicio);
-  return (
-    await db.query("SELECT app.criar_agendamento($1,$2,$3,$4::uuid[]) AS id", [
-      cliente,
-      pro,
-      inicio,
-      ids,
-    ])
-  ).rows[0];
+  return new AgendamentoService(new AgendamentoRepository(db)).criar(cliente, body);
 }
 export function gestaoAgenda(tx: Transacao, segredo: string) {
   const router = Router({ mergeParams: true });
@@ -89,7 +81,7 @@ export function gestaoAgenda(tx: Transacao, segredo: string) {
       }),
     ),
   );
-  router.post("/clientes/me/agendamentos", async (req, res) =>
+  router.post(["/clientes/me/agendamentos", "/agendamentos"], async (req, res) =>
     res
       .status(201)
       .json(

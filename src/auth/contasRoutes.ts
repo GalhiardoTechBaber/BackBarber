@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { createHash, randomBytes } from "node:crypto";
-import { ErroHttp } from "./equipe";
+import { equipe, ErroHttp } from "./equipe";
 import { conferirSenha, criarHash } from "./senhas";
+import { cookieSessao, enviarCookie, limparCookie, registrarSessao, revogarSessao } from "./sessao";
 import { clienteAtual, tokenCliente } from "./cliente";
 import { email, texto, invalido } from "../infra/validacao";
 import type { Transacao } from "../infra/rotaLoja";
@@ -10,6 +11,23 @@ const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 export function contasRoutes(tx: Transacao, segredo: string) {
   const router = Router({ mergeParams: true });
+  router.get("/auth/sessao", async (req, res) => {
+    const ativos = { equipe: false, cliente: false };
+    for (const perfil of ["cliente", "equipe"] as const) {
+      const token = cookieSessao(req, perfil);
+      if (!token) continue;
+      try {
+        await tx(req, async (db, loja) => {
+          if (perfil === "cliente") await clienteAtual(db, req, loja.barbearia_id, segredo);
+          else await equipe(db, loja.barbearia_id, token, segredo);
+        });
+        ativos[perfil] = true;
+      } catch (erro) {
+        if (!(erro instanceof ErroHttp) || ![401, 403].includes(erro.status)) throw erro;
+      }
+    }
+    res.json(ativos);
+  });
   router.post("/clientes", async (req, res) => {
     const endereco = email(req.body?.email),
       nome = texto(req.body?.nome, "nome", 120),
@@ -29,34 +47,33 @@ export function contasRoutes(tx: Transacao, segredo: string) {
       );
       return {
         id: cliente,
-        token: tokenCliente(cliente, loja.barbearia_id, hash, segredo),
+        token: await registrarSessao(db, tokenCliente(cliente, loja.barbearia_id, hash, segredo)),
       };
     });
-    res.status(201).json(resultado);
+    enviarCookie(req, res, "cliente", resultado.token);
+    res.status(201).json({ id: resultado.id });
   });
   router.post("/clientes/login", async (req, res) => {
     const endereco = email(req.body?.email);
-    res.json(
-      await tx(req, async (db, loja) => {
-        const conta = (
-          await db.query(
-            "SELECT cliente_id,senha_hash FROM app.contas_clientes WHERE email=$1",
-            [endereco],
-          )
-        ).rows[0];
-        if (!(await conferirSenha(req.body?.senha, conta?.senha_hash)))
-          throw new ErroHttp(401, "E-mail ou senha inválidos.");
-        return {
-          token: tokenCliente(
-            conta.cliente_id,
-            loja.barbearia_id,
-            conta.senha_hash,
-            segredo,
-          ),
-        };
-      }),
-    );
+    const token = await tx(req, async (db, loja) => {
+      const conta = (await db.query(
+        "SELECT cliente_id,senha_hash FROM app.contas_clientes WHERE email=$1",
+        [endereco],
+      )).rows[0];
+      if (!(await conferirSenha(req.body?.senha, conta?.senha_hash)))
+        throw new ErroHttp(401, "E-mail ou senha inválidos.");
+      return registrarSessao(db, tokenCliente(conta.cliente_id, loja.barbearia_id, conta.senha_hash, segredo));
+    });
+    enviarCookie(req, res, "cliente", token);
+    res.sendStatus(204);
   });
+  for (const perfil of ["cliente", "equipe"] as const) {
+    router.post("/auth/sair/" + perfil, async (req, res) => {
+      await tx(req, db => revogarSessao(db, req, perfil));
+      limparCookie(req, res, perfil);
+      res.sendStatus(204);
+    });
+  }
   router.get("/clientes/me", async (req, res) =>
     res.json(
       await tx(req, async (db, loja) => {

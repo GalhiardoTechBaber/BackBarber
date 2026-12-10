@@ -18,17 +18,10 @@ export function diaValido(dia: unknown) {
 }
 export class AgendamentoService {
   constructor(private repo: AgendamentoRepository) {}
-  criar(body: Record<string,unknown>) {
-    const {pro,ids}=selecao(body.profissionalId,body.servicoIds);
-    const nome=typeof body.nome==="string" ? body.nome.trim() : "";
-    const telefone=typeof body.telefone==="string" ? body.telefone.trim() : "";
-    const inicio=typeof body.inicio==="string" ? new Date(body.inicio) : new Date(NaN);
-    if (!nome || nome.length>120 || !/^[+\d ()-]{8,24}$/.test(telefone) ||
-        !/^\d{8,15}$/.test(telefone.replace(/\D/g, "")) ||
-        !Number.isFinite(inicio.getTime()) || !String(body.inicio).endsWith("Z"))
-      throw new ErroHttp(400,"Confira o nome, telefone e horário.");
-    const email = typeof body.email==="string" ? body.email.trim().toLowerCase() : null;
-    if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254)) throw new ErroHttp(400,"Confira o e-mail.");
-    return this.repo.reservar(nome,telefone,pro,inicio,ids,email);
+  criar(cliente: string, body: Record<string, unknown>) {
+    const { pro, ids } = selecao(body.profissionalId, body.servicoIds);
+    if (typeof body.inicio !== "string" || !body.inicio.endsWith("Z") || !Number.isFinite(Date.parse(body.inicio)))
+      throw new ErroHttp(400, "Confira o horário UTC.");
+    return this.repo.reservar(cliente, pro, new Date(body.inicio), ids);
   }
 }
