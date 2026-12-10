@@ -17,7 +17,7 @@ export function tokenCliente(
     algorithm: "HS256",
     expiresIn: "1h",
     jwtid: randomUUID(),
-    subject: cliente,
+    subject: cliente, // A biblioteca grava o ID do cliente no campo sub do JWT.
   });
 }
 export async function clienteAtual(
@@ -45,6 +45,7 @@ export async function clienteAtual(
       [claims.sub],
     )
   ).rows[0];
+  // O logout remove a sessão no banco e uma troca de senha altera a versão esperada pelo token.
   if (!conta || !(await sessaoAtiva(db, token)) || versaoSenha(conta.senha_hash, segredo) !== claims.versao)
     throw new ErroHttp(401, "Entre novamente.");
   return claims.sub;

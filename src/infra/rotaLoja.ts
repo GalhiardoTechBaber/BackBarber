@@ -14,6 +14,7 @@ export function transacaoLoja(pool: Pool): Transacao {
     let descartar = false;
     try {
       await db.query("BEGIN");
+      // As consultas da rota usam o papel restrito da aplicação durante esta transação.
       await db.query("SET LOCAL ROLE barbearia_backend");
       const loja = (
         await db.query("SELECT * FROM app.resolver_dominio($1)", [
@@ -21,9 +22,11 @@ export function transacaoLoja(pool: Pool): Transacao {
         ])
       ).rows[0];
       if (!loja) throw new ErroHttp(404, "Barbearia não encontrada.");
+      // RLS usa este ID para filtrar as linhas da loja. O true limita o valor à transação.
       await db.query("SELECT set_config('app.barbearia_id',$1,true)", [
         loja.barbearia_id,
       ]);
+      // O callback da rota recebe a mesma conexão em que a loja foi configurada.
       const resultado = await fn(db, loja);
       await db.query("COMMIT");
       return resultado;
@@ -31,6 +34,7 @@ export function transacaoLoja(pool: Pool): Transacao {
       try {
         await db.query("ROLLBACK");
       } catch {
+        // Se nem o rollback funcionar, o pool descarta a conexão em vez de reutilizá-la.
         descartar = true;
       }
       throw erro;
@@ -51,6 +55,7 @@ export type Contexto = {
   conta: Conta;
 };
 export function rotasPrivadas(tx: Transacao, segredo: string) {
+  // Monta um handler que autentica a equipe e checa o papel antes de executar a regra da rota.
   return (
       acesso: "gestor" | "equipe",
       fn: (ctx: Contexto) => Promise<unknown>,
