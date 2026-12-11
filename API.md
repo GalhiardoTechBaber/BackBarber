@@ -6,12 +6,16 @@ Prefixo local pelo Vite: `/api/lojas/estacao11.test`. Use o domínio cadastrado 
 
 | Método e caminho | Dados ou finalidade |
 | --- | --- |
-| POST /clientes | Cadastro com nome, email, telefone, senha. Abre a sessão e retorna o id |
+| POST /clientes | nome, email e telefone. Envia o link para definir senha e confirmar o endereço (202) |
+| POST /auth/confirmar-email | token e senha de 12 a 256 caracteres. Confirma a conta com um link de uso único válido por 30 minutos (204) |
+| POST /auth/reenviar-confirmacao | email. Resposta genérica (202), com intervalo mínimo de um minuto entre envios |
+| POST /auth/alterar-senha | Sessão ativa, tipo, senhaAtual e senha. A nova senha invalida as sessões anteriores (204) |
+| POST /clientes/google | credential retornada pelo botão oficial do Google. Abre uma sessão de cliente (204) |
 | POST /clientes/login | email, senha. Abre a sessão de cliente (204) |
 | GET /clientes/me | Perfil do cliente autenticado |
 | POST /login | Login da equipe com email e senha. Abre a sessão de equipe (204) |
 | GET /gestao/me | Papel, usuário, profissional e loja da sessão da equipe |
-| POST /auth/recuperar | email e tipo (cliente ou equipe). Com SMTP configurado, retorna 202 para pedidos válidos |
+| POST /auth/recuperar | email e tipo (cliente ou equipe). Com envio de e-mail configurado, retorna 202 para pedidos válidos |
 | POST /auth/redefinir | token e senha. Um link vale por 15 minutos e pode ser usado uma vez |
 
 O navegador envia o cookie de sessão com `credentials: "include"`. O JWT tem validade de uma hora. A API emite um cookie `__Host-` por perfil e domínio da loja, com `HttpOnly`, `Secure`, `SameSite=None` e `Partitioned` para o React publicado em um site diferente da API. O backend confere a sessão no banco, o vínculo com a loja e a versão da senha. `GET /auth/sessao` indica os perfis conectados. `POST /auth/sair/cliente` e `POST /auth/sair/equipe` revogam a sessão correspondente.
@@ -22,7 +26,7 @@ Os limites compartilhados entre instâncias usam janelas de 10 minutos. Login pe
 
 **Primeiro gestor.** No arquivo privado `.env.setup`, acrescente `GESTOR_EMAIL` e `GESTOR_SENHA` (12 a 256 caracteres) para uma nova conta. Com o domínio da loja e a conexão administrativa já preenchidos, rode `npm run build` e `npm run db:cadastrar-gestor` dentro de `backend`. O acesso do barbeiro continua individual.
 
-**E-mail.** Quando houver provedor, configure `SMTP_URL`, `EMAIL_FROM` e `RESET_BASE_URL` no backend. A última variável é o endereço HTTPS da tela de nova senha. O link entrega `token` e `dominio` no fragmento da URL. A tela lê o fragmento e envia a nova senha por POST para o domínio indicado através da API. Enquanto o envio estiver desconfigurado, o pedido retorna 503.
+O Amazon SES envia os links pela identidade configurada no SAM. Em desenvolvimento, `SMTP_URL` permite usar um servidor de e-mail de teste. O domínio do link vem da origem permitida para a loja. O token vai no fragmento, e a tela pede confirmação antes de enviá-lo por POST. O cadastro e o reenvio usam a mesma resposta para endereços existentes ou desconhecidos. Consulte [a configuração do SES e do Google](SAM.md#e-mail-e-login-com-google).
 
 ## Cliente e agenda
 
