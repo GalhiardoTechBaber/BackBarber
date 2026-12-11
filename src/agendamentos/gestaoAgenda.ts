@@ -14,6 +14,7 @@ import {
 import { AgendamentoRepository } from "./AgendamentoRepository";
 import { AgendamentoService, diaValido } from "./AgendamentoService";
 
+// A consulta base inclui a lista ordenada de serviços. Cada rota acrescenta os filtros de acesso.
 const consulta = `SELECT a.id,a.inicio,a.fim,a.cliente_id,a.profissional_id,a.status,a.pago,a.total_centavos,
  c.nome AS cliente,c.telefone,c.email,p.nome AS profissional,
  (SELECT json_agg(json_build_object('id',i.servico_id,'nome',i.nome,'preco_centavos',i.preco_centavos,'duracao_minutos',i.duracao_minutos) ORDER BY i.ordem)
@@ -27,6 +28,7 @@ async function confirmarAtiva(
   cliente: string | null,
   pro: string | null,
 ) {
+  // FOR UPDATE trava a reserva até a transação terminar, evitando duas alterações simultâneas da mesma linha.
   const r = existente(
     (
       await db.query(
@@ -72,6 +74,7 @@ export function gestaoAgenda(tx: Transacao, segredo: string) {
         const cliente = await clienteAtual(db, req, loja.barbearia_id, segredo);
         return existente(
           (
+            // O ID do cliente vem do token. O ID da reserva vem da URL e só vale para esse cliente.
             await db.query(consulta + " AND a.cliente_id=$1 AND a.id=$2", [
               cliente,
               id(req.params.id),
@@ -114,6 +117,7 @@ export function gestaoAgenda(tx: Transacao, segredo: string) {
             "UPDATE app.periodos_agenda SET status='cancelado' WHERE id=$1",
             [antiga.id],
           );
+          // Se reservar o novo horário falhar, o rollback restaura o estado da reserva anterior.
           return acao === "reagendar"
             ? reservar(db, cliente, req.body ?? {})
             : { id: antiga.id, status: "cancelado" };
@@ -197,6 +201,7 @@ export function gestaoAgenda(tx: Transacao, segredo: string) {
           status,
         ]);
         if (acao === "reagendar") {
+          // Um barbeiro só pode transferir a reserva para outro horário na própria agenda.
           if (pro && req.body?.profissionalId !== pro)
             throw new ErroHttp(403, "Acesso negado.");
           return reservar(db, antiga.cliente_id, req.body ?? {});

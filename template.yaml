@@ -16,12 +16,14 @@ Parameters:
     Default: ''
     Description: ARN de um papel existente, como LabRole no Learner Lab
 Conditions:
+  # Se ExecutionRoleArn vier preenchido, a Lambda usa o papel informado, como o LabRole.
   CriarPapel: !Equals [!Ref ExecutionRoleArn, '']
 Resources:
   HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: '$default'
+      # Limite geral do API Gateway. Os limites por IP e e-mail ficam no Express e no PostgreSQL.
       DefaultRouteSettings:
         ThrottlingRateLimit: 50
         ThrottlingBurstLimit: 100
@@ -57,6 +59,7 @@ Resources:
       BuildProperties:
         UseNpmCi: true
     Properties:
+      # npm run sam:preparar compila o TypeScript e prepara este diretório para o SAM.
       CodeUri: .sam-src/
       Handler: dist/lambda.handler
       Runtime: nodejs24.x
@@ -68,6 +71,7 @@ Resources:
         LogGroup: !Ref ApiLogs
       Environment:
         Variables:
+          # A Lambda recebe o caminho do parâmetro e carrega os segredos ao iniciar.
           CONFIG_PARAMETER: !Ref ConfigParameter
           FRONTEND_ORIGINS: !Ref FrontendOrigins
       Events:
@@ -76,6 +80,7 @@ Resources:
           Properties:
             ApiId: !Ref HttpApi
             Method: ANY
+            # O Express resolve as rotas depois de /api/, incluindo o domínio da barbearia.
             Path: /api/{proxy+}
             PayloadFormatVersion: '2.0'
 Outputs:

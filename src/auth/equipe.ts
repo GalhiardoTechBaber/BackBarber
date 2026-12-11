@@ -3,6 +3,7 @@ import { registrarSessao, sessaoAtiva } from "./sessao";
 import jwt from "jsonwebtoken";
 import type { PoolClient } from "pg";
 import { conferirSenha, versaoSenha } from "./senhas";
+// A audiência da equipe separa esse JWT dos tokens de cliente.
 const parametros = { issuer: "barbearia-auth", audience: "barbearia-api" };
 export class ErroHttp extends Error {
   constructor(
@@ -33,7 +34,7 @@ export async function login(
     {
       ...parametros,
       algorithm: "HS256",
-      jwtid: randomUUID(),
+      jwtid: randomUUID(), // Permite que dois logins da mesma conta gerem sessões distintas.
       subject: conta.usuario_id,
       expiresIn: "1h",
     },
@@ -61,6 +62,7 @@ export async function equipe(
     !claims.exp
   )
     throw new ErroHttp(403, "Acesso negado.");
+  // O papel vem do vínculo atual no banco, para uma mudança de permissão valer na próxima requisição.
   const conta = (
     await db.query("SELECT * FROM app.conta_equipe($1)", [claims.email])
   ).rows[0];

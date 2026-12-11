@@ -13,14 +13,17 @@ import { cadastros } from "../gestao/cadastros";
 import { financeiro } from "../gestao/financeiro";
 
 export function rotasBarbearia(pool: Pool, segredo: string) {
+  // Preserva o :dominio recebido do app.ts para resolver a barbearia em cada rota.
   const router = Router({ mergeParams: true });
   const porLoja = transacaoLoja(pool);
+  // Registra os limites antes das rotas finais. Só uma requisição abaixo do limite segue com next().
   router.post(["/login", "/clientes/login"], limitar(porLoja, segredo, "login", 30, 10));
   router.post("/clientes", limitar(porLoja, segredo, "cadastro", 12));
   router.post("/auth/recuperar", limitar(porLoja, segredo, "recuperar", 12, 3));
   router.post("/auth/redefinir", limitar(porLoja, segredo, "redefinir", 12));
   router.post(["/agendamentos", "/clientes/me/agendamentos", "/clientes/me/agendamentos/:id/reagendar"],
     limitar(porLoja, segredo, "reserva", 30));
+  // Cada módulo registra seus caminhos sob o mesmo prefixo /api/lojas/:dominio.
   router.use(
     contasRoutes(porLoja, segredo),
     gestaoAgenda(porLoja, segredo),
@@ -77,7 +80,7 @@ export function rotasBarbearia(pool: Pool, segredo: string) {
         return new AgendamentoRepository(db).agenda(
           dia,
           loja.fuso,
-          conta.papel === "gestor" ? null : conta.profissional_id,
+          conta.papel === "gestor" ? null : conta.profissional_id, // null deixa a consulta trazer os profissionais da loja.
         );
       }),
     );

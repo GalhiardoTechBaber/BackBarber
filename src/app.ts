@@ -4,8 +4,10 @@ import { criarPool } from "./infra/db";
 import { rotasBarbearia } from "./agendamentos/rotasBarbearia";
 import { ErroHttp } from "./auth/equipe";
 
+// A assinatura de quatro argumentos identifica um middleware de erro no Express.
 const erros: ErrorRequestHandler = (erro, _req, res, _next) => {
   if (erro instanceof ErroHttp) res.status(erro.status).json({ erro: erro.message });
+  // 23P01 é a violação da regra de exclusão que impede horários sobrepostos.
   else if (erro.code === "23P01") res.status(409).json({ erro: "Esse horário já foi ocupado. Escolha outro." });
   else if (erro.code === "23505") res.status(409).json({erro:"Cadastro duplicado."});
   else if (["23503","23514","22P02","22007"].includes(erro.code)) res.status(422).json({erro:"Confira os valores e os registros vinculados."});
@@ -17,10 +19,10 @@ const erros: ErrorRequestHandler = (erro, _req, res, _next) => {
     res.status(500).json({ erro: "Falha ao processar a solicitação." });
   }
 };
-// configura o servidor
+// Monta o mesmo app Express para o servidor local e para a Lambda.
 export function criarApp(pool: Pool, segredo: string, origens = new Set<string>()) {
   const app = express();
-  // tira o cabeçalho x-powered-by para não expor qual tecnologia está sendo usada no backend
+  // Remove o cabeçalho que identifica o Express.
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -30,22 +32,25 @@ export function criarApp(pool: Pool, segredo: string, origens = new Set<string>(
       return;
     }
     res.vary("Origin");
+    // O React precisa de permissão explícita para enviar cookies de outra origem.
     if (origem) {
       res.set("Access-Control-Allow-Origin", origem);
       res.set("Access-Control-Allow-Credentials", "true");
       res.set("Access-Control-Allow-Headers", "Content-Type, X-Barbearia-CSRF");
       res.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     }
+    // O preflight pergunta quais origens, métodos e cabeçalhos o navegador pode usar.
     if (req.method === "OPTIONS") { res.sendStatus(204); return; }
+    // Nas escritas, combine a origem permitida com um cabeçalho que formulários HTML não conseguem definir.
     if (!["GET", "HEAD"].includes(req.method) && (!origem || req.get("X-Barbearia-CSRF") !== "1")) {
       res.status(403).json({ erro: "Origem ou proteção CSRF ausente." });
       return;
     }
-    next();
+    next(); // Libera a requisição para o próximo middleware.
   });
-  // valida o tamanho da requisição para evitar ataques de negação de serviço (DoS)
+  // Converte o JSON em req.body e rejeita corpos JSON maiores que 16 KB.
   app.use(express.json({ limit: "16kb" }));
-  // configura as rotas da API
+  // O parâmetro :dominio identifica a loja. O host da origem deve corresponder a ele, salvo no desenvolvimento local.
   app.use("/api/lojas/:dominio", (req, res, next) => {
     const origem = req.get("origin");
     if (origem) {
@@ -58,12 +63,13 @@ export function criarApp(pool: Pool, segredo: string, origens = new Set<string>(
     }
     next();
   }, rotasBarbearia(pool, segredo));
-  // se tiver erro chama o middleware de tratamento de erros
+  // app.use registra o handler na inicialização. Durante a requisição, o Express o aciona quando recebe um erro.
   app.use(erros);
   return app;
 }
 
 export function appDoAmbiente() {
+  // Lê a configuração carregada pelo processo local ou pela inicialização da Lambda.
   const url = process.env.DATABASE_URL;
   const segredo = process.env.JWT_SECRET;
   if (!url || !segredo || Buffer.byteLength(segredo) < 32)

@@ -12,6 +12,7 @@ import {
 } from "../infra/validacao";
 import { criarHash } from "../auth/senhas";
 
+// Valida a escala semanal e rejeita intervalos sobrepostos para o mesmo dia.
 function grade(valor: unknown) {
   if (!Array.isArray(valor) || valor.length > 100) return invalido("horários");
   const formato = /^([01]\d|2[0-3]):[0-5]\d(:00)?$/;
@@ -50,6 +51,7 @@ function grade(valor: unknown) {
   return JSON.stringify(horarios);
 }
 async function gravarHorario(db: PoolClient, pro: string, horarios: string) {
+  // Substitui a grade completa na transação da rota. Se a inserção falhar, a anterior é restaurada.
   await db.query(
     "DELETE FROM app.horarios_profissional WHERE profissional_id=$1",
     [pro],
@@ -243,6 +245,7 @@ export function cadastros(tx: Transacao, segredo: string) {
         [horarios],
       );
       if (req.body.aplicarAEquipe === true) {
+        // A configuração da loja só substitui as escalas individuais quando o gestor escolhe essa opção.
         const pros = (
           await db.query(
             "SELECT id FROM app.profissionais ORDER BY id FOR UPDATE",

@@ -10,6 +10,8 @@ export class AgendamentoRepository {
     return { ...marca, servicos, profissionais };
   }
   async horarios(pro: string, ids: string[], dia: string, fuso: string) {
+    // O CTE soma as durações se o profissional oferecer todos os serviços escolhidos.
+    // A série gera inícios a cada 15 minutos. A consulta só retorna horários futuros que comportam o total e estão livres.
     const {rows} = await this.db.query(`WITH duracao AS (
       SELECT make_interval(mins => sum(s.duracao_minutos)::int) AS tempo
       FROM app.servicos s JOIN app.profissional_servicos ps ON (s.barbearia_id,s.id)=(ps.barbearia_id,ps.servico_id)
@@ -25,11 +27,13 @@ export class AgendamentoRepository {
     return rows.map(r=>r.inicio);
   }
   async reservar(cliente: string, pro: string, inicio: Date, ids: string[]) {
+    // A função do PostgreSQL grava uma reserva com todos os itens e é chamada dentro da transação da loja.
     const { rows } = await this.db.query("SELECT app.criar_agendamento($1,$2,$3,$4::uuid[]) AS id",
       [cliente, pro, inicio, ids]);
     return (await this.db.query("SELECT id,inicio,fim,total_centavos FROM app.agendamentos WHERE id=$1", [rows[0].id])).rows[0];
   }
   async agenda(dia: string, fuso: string, profissional: string | null) {
+    // O banco calcula o início e o fim do dia no fuso da loja e reúne os serviços na ordem escolhida.
     return (await this.db.query(`SELECT a.id,a.inicio,a.fim,a.total_centavos,a.status,c.nome AS cliente,
       p.nome AS profissional, array_agg(i.nome ORDER BY i.ordem) AS servicos
       FROM app.agendamentos a JOIN app.clientes c ON (a.barbearia_id,a.cliente_id)=(c.barbearia_id,c.id)

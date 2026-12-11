@@ -11,6 +11,7 @@ const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 export function contasRoutes(tx: Transacao, segredo: string) {
   const router = Router({ mergeParams: true });
+  // Ao recarregar a página, o React consulta o estado dos dois perfis sem precisar ler o JWT.
   router.get("/auth/sessao", async (req, res) => {
     const ativos = { equipe: false, cliente: false };
     for (const perfil of ["cliente", "equipe"] as const) {
@@ -34,6 +35,7 @@ export function contasRoutes(tx: Transacao, segredo: string) {
       telefone = texto(req.body?.telefone, "telefone", 24);
     if (!/^\d{8,15}$/.test(telefone.replace(/\D/g, ""))) invalido("telefone");
     const hash = await criarHash(req.body?.senha);
+    // Cadastro, credencial e sessão são gravados juntos. O cookie só é enviado após o commit.
     const resultado = await tx(req, async (db, loja) => {
       const cliente = (
         await db.query(
@@ -69,6 +71,7 @@ export function contasRoutes(tx: Transacao, segredo: string) {
   });
   for (const perfil of ["cliente", "equipe"] as const) {
     router.post("/auth/sair/" + perfil, async (req, res) => {
+      // Revoga no banco antes de pedir ao navegador que remova o cookie.
       await tx(req, db => revogarSessao(db, req, perfil));
       limparCookie(req, res, perfil);
       res.sendStatus(204);
@@ -97,6 +100,7 @@ export function contasRoutes(tx: Transacao, segredo: string) {
       !process.env.RESET_BASE_URL
     )
       throw new ErroHttp(503, "Envio de e-mail ainda não configurado.");
+    // O link recebe um token aleatório. Só seu hash é salvo no banco.
     const token = randomBytes(32).toString("hex");
     const emitir = await tx(req, async (db) => {
       const sql =
@@ -132,6 +136,7 @@ export function contasRoutes(tx: Transacao, segredo: string) {
         console.error("Falha na entrega do e-mail de recuperação.");
       }
     }
+    // A resposta é igual para contas existentes e desconhecidas, para preservar a privacidade do cadastro.
     res
       .status(202)
       .json({ mensagem: "Se a conta existir, enviaremos as instruções." });
@@ -140,6 +145,7 @@ export function contasRoutes(tx: Transacao, segredo: string) {
     const token = texto(req.body?.token, "token", 64);
     const hash = await criarHash(req.body?.senha);
     await tx(req, async (db) => {
+      // Consome o token e troca a senha na mesma transação. Um link válido só pode ser usado uma vez.
       const r = (
         await db.query(
           "DELETE FROM app.redefinicoes WHERE digest=$1 AND expira>now() RETURNING tipo,email",

@@ -24,6 +24,7 @@ export function financeiro(tx: Transacao, segredo: string) {
         (await db.query("SELECT id FROM app.profissionais WHERE id=$1", [pro]))
           .rows[0],
       );
+      // Cada ajuste vale a partir do mês atual da loja. As taxas dos meses anteriores ficam registradas.
       return (
         await db.query(
           `INSERT INTO app.taxas_comissao VALUES(app.loja_atual(),$1,date_trunc('month',now() AT TIME ZONE $2)::date,$3,$4)
@@ -37,6 +38,7 @@ export function financeiro(tx: Transacao, segredo: string) {
     "/financeiro/comissoes",
     rota("equipe", async ({ db, req, loja, conta }) => {
       const mes = diaValido(String(req.query.mes) + "-01");
+      // Usa a última taxa vigente no mês e soma somente reservas concluídas e pagas.
       const linhas = (
         await db.query(
           `WITH base AS (
@@ -55,6 +57,7 @@ export function financeiro(tx: Transacao, segredo: string) {
           ],
         )
       ).rows.map((r) => {
+        // O pg retorna bigint como string. Converte os centavos para somar os valores do relatório.
         const faturamento_centavos = Number(r.faturamento_centavos),
           comissao_centavos = Number(r.comissao_centavos);
         return {
@@ -85,6 +88,7 @@ export function financeiro(tx: Transacao, segredo: string) {
     "/gestao/dashboard",
     rota("gestor", async ({ db, req, loja }) => {
       const dia = diaValido(req.query.dia);
+      // No painel, o total previsto soma reservas do dia e o recebido considera as que foram pagas.
       const totais = (
         await db.query(
           `SELECT count(*)::int AS atendimentos,coalesce(sum(total_centavos),0) AS previsto_centavos,
