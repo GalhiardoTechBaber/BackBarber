@@ -4,6 +4,34 @@ Consulte o [contrato das rotas de clientes, gestor, equipe e financeiro](API.md)
 
 Node.js 24, Express, JWT próprio e PostgreSQL do Supabase. O cliente agenda após entrar na conta e o profissional entra com e-mail e senha. A API resolve o domínio da loja, define o contexto de RLS para aquela transação e consulta o banco no schema `app`.
 
+## Como seguir uma requisição
+
+Comece em [src/app.ts](src/app.ts). Tanto [server.ts](src/server.ts) quanto [lambda.ts](src/lambda.ts) montam esse aplicativo. A ordem é origem e CSRF, leitura do JSON de até 16 KB, conferência do domínio e rotas da loja. O middleware [tratarErros](src/http/tratarErros.ts) fica no fim.
+
+[rotasBarbearia.ts](src/http/rotasBarbearia.ts) cria uma vez as funções que as rotas recebem. Registra primeiro os limites e depois cada módulo. O prefixo `/api/lojas/:dominio` vem de `app.ts`. Para localizar uma rota, busque pelo restante do caminho em `src`.
+
+### Exemplo de login da equipe
+
+1. Em [auth/rotas.ts](src/auth/rotas.ts), encontre `router.post("/login"`. O handler lê e valida os dados e passa o domínio e uma função para `comTransacaoDaLoja`.
+2. [infra/transacaoDaLoja.ts](src/infra/transacaoDaLoja.ts) abre a transação, assume o papel restrito, resolve o domínio e define a loja para o RLS. Na linha `await executar(db, loja)`, volte à função passada na etapa anterior. Ela chama `loginEquipe`.
+3. [auth/equipe.ts](src/auth/equipe.ts) busca a conta em [contasRepository.ts](src/auth/contasRepository.ts), confere a senha e cria o JWT. [registrarSessao](src/auth/sessao.ts) grava o hash do token na mesma conexão.
+4. O resultado volta para a transação. Só depois do `COMMIT`, o handler chama [enviarCookie](src/auth/cookies.ts) e responde 204. Uma falha causa rollback. A tentativa de login já foi contabilizada em uma transação separada.
+
+Para clientes, comece em `/clientes/login` ou `/clientes/google`. Os dois fluxos chegam a `iniciarSessaoCliente` em [cliente.ts](src/auth/cliente.ts). Cadastro, confirmação e recuperação ficam em [contas.ts](src/auth/contas.ts).
+
+### Exemplo de remarcação
+
+Em [agendamentos/rotas.ts](src/agendamentos/rotas.ts), procure `reagendar`. [doCliente e daEquipe](src/http/rotasProtegidas.ts) conferem a sessão na conexão da loja. [AgendamentoService.alterar](src/agendamentos/AgendamentoService.ts) verifica a reserva, muda o estado anterior e cria a substituta. [AgendamentoRepository](src/agendamentos/AgendamentoRepository.ts) mantém o bloqueio com `FOR UPDATE` e chama `app.criar_agendamento`. Um conflito desfaz toda a operação.
+
+| Para investigar | Comece em |
+| --- | --- |
+| Catálogo, horários e agenda do dia | [catalogo](src/catalogo/rotas.ts) e [agenda](src/agenda/rotas.ts) |
+| Bloqueios e expediente | [bloqueios](src/bloqueios/rotas.ts), [configuracoes](src/configuracoes/rotas.ts) e [grade](src/agenda/grade.ts) |
+| Cadastros e vínculos | [servicos](src/servicos/rotas.ts) e [profissionais](src/profissionais/cadastro.ts) |
+| Painel, taxas e comissões | [painel](src/painel/rotas.ts) e [financeiro](src/financeiro/comissoes.ts) |
+
+Para estudar sem credenciais, rode `npm test`. [http.test.cjs](test/http.test.cjs) mostra os comandos da transação e simula falhas. [agendamento.test.cjs](test/agendamento.test.cjs) usa duas lojas com as migrações reais em um PostgreSQL em memória.
+
 ## Conectar o projeto do Supabase
 
 1. No SQL Editor do projeto, aplique em ordem os arquivos locais de `../supabase/migrations`, na pasta ao lado do repositório do backend. Se a primeira migração já criou o schema `app`, aplique as migrações posteriores que ainda faltarem, em ordem, incluindo `20261210000100_seguranca_sessoes.sql` e `20261210000200_identidade_clientes.sql`. Os SQLs antigos em `db/001_agendamentos.sql` e `db/demo.sql` pertencem ao exemplo anterior.

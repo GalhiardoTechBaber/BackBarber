@@ -1,30 +1,43 @@
-import { ErroHttp } from "../auth/equipe";
+import { ErroHttp } from "../http/ErroHttp";
+import { existente } from "../http/validacao";
 import type { AgendamentoRepository } from "./AgendamentoRepository";
+import { dadosReserva, contato } from "./validacao";
 
-export function uuid(valor: unknown): valor is string {
-  return typeof valor === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(valor);
-}
-export function selecao(pro: unknown, ids: unknown) {
-  // Exige IDs válidos e uma lista sem duplicatas para preservar a seleção dos serviços.
-  if (!uuid(pro) || !Array.isArray(ids) || !ids.length || ids.length>50 ||
-      !ids.every(uuid) || new Set(ids.map(id=>id.toLowerCase())).size!==ids.length)
-    throw new ErroHttp(400,"Selecione os serviços e um profissional.");
-  return {pro,ids};
-}
-export function diaValido(dia: unknown) {
-  // A comparação após converter para ISO rejeita datas que o Date pode normalizar, como 30 de fevereiro.
-  if (typeof dia!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(dia) ||
-      !Number.isFinite(Date.parse(dia)) || new Date(dia).toISOString().slice(0,10)!==dia)
-    throw new ErroHttp(400,"Data inválida.");
-  return dia;
-}
+type Acesso =
+  { cliente: string; profissional: null } | { cliente: null; profissional: string | null };
 export class AgendamentoService {
   constructor(private repo: AgendamentoRepository) {}
   criar(cliente: string, body: Record<string, unknown>) {
-    const { pro, ids } = selecao(body.profissionalId, body.servicoIds);
-    // O dia da agenda é local à loja. O início da reserva é um instante em UTC, indicado pelo Z.
-    if (typeof body.inicio !== "string" || !body.inicio.endsWith("Z") || !Number.isFinite(Date.parse(body.inicio)))
-      throw new ErroHttp(400, "Confira o horário UTC.");
-    return this.repo.reservar(cliente, pro, new Date(body.inicio), ids);
+    const { pro, ids, inicio } = dadosReserva(body);
+    return this.repo.reservar(cliente, pro, inicio, ids);
+  }
+  async criarComContato(body: Record<string, unknown>) {
+    const { nome, telefone, endereco } = contato(body);
+    const cliente = await this.repo.cadastrarCliente(nome, telefone, endereco);
+    return this.criar(cliente, body);
+  }
+  async alterar(
+    reserva: string,
+    acesso: Acesso,
+    acao: "cancelar" | "concluir" | "reagendar",
+    body: Record<string, unknown>,
+  ) {
+    const { cliente, profissional } = acesso;
+    // FOR UPDATE mantém a reserva travada até o final da transação.
+    const antiga = existente(await this.repo.buscarParaAlterar(reserva, cliente, profissional));
+    if (antiga.status !== "confirmado" || (cliente && new Date(antiga.inicio) <= new Date()))
+      throw new ErroHttp(409, "Esta reserva já não pode ser alterada.");
+    const status = acao === "concluir" ? "concluido" : "cancelado";
+    await this.repo.alterarStatus(antiga.id, status);
+    if (acao !== "reagendar") return { id: antiga.id, status };
+    // Se o novo horário falhar, o rollback restaura a reserva anterior.
+    if (profissional && body.profissionalId !== profissional)
+      throw new ErroHttp(403, "Acesso negado.");
+    return this.criar(cliente ?? antiga.cliente_id, body);
+  }
+  async registrarPagamento(reserva: string, pago: boolean) {
+    const resultado = await this.repo.pagamento(reserva, pago);
+    if (!resultado) throw new ErroHttp(409, "Selecione um atendimento concluído.");
+    return resultado;
   }
 }
