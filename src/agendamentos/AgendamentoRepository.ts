@@ -1,47 +1,86 @@
+import { inserirCliente } from "../clientes/repository";
 import type { PoolClient } from "pg";
+
+// A consulta base inclui a lista ordenada de serviços. Cada rota acrescenta os filtros de acesso.
+const consulta = `SELECT a.id,a.inicio,a.fim,a.cliente_id,a.profissional_id,a.status,a.pago,a.total_centavos,
+ c.nome AS cliente,c.telefone,c.email,p.nome AS profissional,
+ (SELECT json_agg(json_build_object('id',i.servico_id,'nome',i.nome,'preco_centavos',i.preco_centavos,'duracao_minutos',i.duracao_minutos) ORDER BY i.ordem)
+  FROM app.agendamento_servicos i WHERE i.agendamento_id=a.id AND i.barbearia_id=a.barbearia_id) AS servicos
+ FROM app.periodos_agenda a JOIN app.clientes c ON (a.barbearia_id,a.cliente_id)=(c.barbearia_id,c.id)
+ JOIN app.profissionais p ON (a.barbearia_id,a.profissional_id)=(p.barbearia_id,p.id)
+ WHERE a.tipo='reserva'`;
+
 export class AgendamentoRepository {
   constructor(private db: PoolClient) {}
-  async catalogo() {
-    const servicos = (await this.db.query("SELECT id,nome,descricao,foto_path,preco_centavos,duracao_minutos FROM app.servicos WHERE ativo ORDER BY nome")).rows;
-    const profissionais = (await this.db.query(`SELECT p.id,p.nome,p.especialidade,p.foto_path,array_agg(ps.servico_id) AS servicos
-      FROM app.profissionais p JOIN app.profissional_servicos ps ON (p.barbearia_id,p.id)=(ps.barbearia_id,ps.profissional_id)
-      WHERE p.ativo GROUP BY p.barbearia_id,p.id ORDER BY p.nome`)).rows;
-    const marca=(await this.db.query("SELECT slug,cor_primaria,logo_path,telefone,endereco FROM app.barbearias")).rows[0];
-    return { ...marca, servicos, profissionais };
-  }
-  async horarios(pro: string, ids: string[], dia: string, fuso: string) {
-    // O CTE soma as durações se o profissional oferecer todos os serviços escolhidos.
-    // A série gera inícios a cada 15 minutos. A consulta só retorna horários futuros que comportam o total e estão livres.
-    const {rows} = await this.db.query(`WITH duracao AS (
-      SELECT make_interval(mins => sum(s.duracao_minutos)::int) AS tempo
-      FROM app.servicos s JOIN app.profissional_servicos ps ON (s.barbearia_id,s.id)=(ps.barbearia_id,ps.servico_id)
-      JOIN app.profissionais p ON (p.barbearia_id,p.id)=(ps.barbearia_id,ps.profissional_id)
-      WHERE p.ativo AND s.ativo AND p.id=$1 AND s.id=ANY($2::uuid[]) HAVING count(*)=cardinality($2::uuid[])
-    ) SELECT DISTINCT slot AS inicio FROM app.horarios_profissional h CROSS JOIN duracao d
-      CROSS JOIN LATERAL generate_series((($3::date+h.inicio) AT TIME ZONE $4),
-        (($3::date+h.fim) AT TIME ZONE $4)-d.tempo,interval '15 minutes') slot
-      WHERE h.profissional_id=$1 AND h.dia_semana=extract(isodow FROM $3::date)
-        AND slot>now() AND NOT EXISTS (SELECT 1 FROM app.periodos_agenda a WHERE a.profissional_id=$1
-          AND a.status<>'cancelado' AND a.inicio<slot+d.tempo AND a.fim>slot)
-      ORDER BY inicio`,[pro,ids,dia,fuso]);
-    return rows.map(r=>r.inicio);
+  async cadastrarCliente(nome: string, telefone: string | null, email: string | null) {
+    return inserirCliente(this.db, nome, telefone, email);
   }
   async reservar(cliente: string, pro: string, inicio: Date, ids: string[]) {
     // A função do PostgreSQL grava uma reserva com todos os itens e é chamada dentro da transação da loja.
-    const { rows } = await this.db.query("SELECT app.criar_agendamento($1,$2,$3,$4::uuid[]) AS id",
-      [cliente, pro, inicio, ids]);
-    return (await this.db.query("SELECT id,inicio,fim,total_centavos FROM app.agendamentos WHERE id=$1", [rows[0].id])).rows[0];
+    const { rows } = await this.db.query(
+      "SELECT app.criar_agendamento($1,$2,$3,$4::uuid[]) AS id",
+      [cliente, pro, inicio, ids],
+    );
+    return (
+      await this.db.query("SELECT id,inicio,fim,total_centavos FROM app.agendamentos WHERE id=$1", [
+        rows[0].id,
+      ])
+    ).rows[0];
   }
-  async agenda(dia: string, fuso: string, profissional: string | null) {
-    // O banco calcula o início e o fim do dia no fuso da loja e reúne os serviços na ordem escolhida.
-    return (await this.db.query(`SELECT a.id,a.inicio,a.fim,a.total_centavos,a.status,c.nome AS cliente,
-      p.nome AS profissional, array_agg(i.nome ORDER BY i.ordem) AS servicos
-      FROM app.agendamentos a JOIN app.clientes c ON (a.barbearia_id,a.cliente_id)=(c.barbearia_id,c.id)
-      JOIN app.profissionais p ON (a.barbearia_id,a.profissional_id)=(p.barbearia_id,p.id)
-      JOIN app.agendamento_servicos i ON (a.barbearia_id,a.id)=(i.barbearia_id,i.agendamento_id)
-      WHERE a.inicio>=($1::date::timestamp AT TIME ZONE $2)
-        AND a.inicio<(($1::date+1)::timestamp AT TIME ZONE $2)
-        AND ($3::uuid IS NULL OR a.profissional_id=$3)
-      GROUP BY a.id,a.inicio,a.fim,a.total_centavos,a.status,c.nome,p.nome ORDER BY a.inicio`,[dia,fuso,profissional])).rows;
+
+  async buscarParaAlterar(reserva: string, cliente: string | null, pro: string | null) {
+    return (
+      await this.db.query(
+        `SELECT id,status,inicio,cliente_id FROM app.periodos_agenda WHERE id=$1 AND tipo='reserva'
+ AND ($2::uuid IS NULL OR cliente_id=$2) AND ($3::uuid IS NULL OR profissional_id=$3) FOR UPDATE`,
+        [reserva, cliente, pro],
+      )
+    ).rows[0];
+  }
+  async alterarStatus(reserva: string, status: string) {
+    await this.db.query("UPDATE app.periodos_agenda SET status=$2 WHERE id=$1", [reserva, status]);
+  }
+  async pagamento(reserva: string, pago: boolean) {
+    return (
+      await this.db.query(
+        "UPDATE app.periodos_agenda SET pago=$2 WHERE id=$1 AND tipo='reserva' AND status='concluido' RETURNING id,pago",
+        [reserva, pago],
+      )
+    ).rows[0];
+  }
+  async doCliente(cliente: string) {
+    return (
+      await this.db.query(consulta + " AND a.cliente_id=$1 ORDER BY a.inicio DESC", [cliente])
+    ).rows;
+  }
+  async detalheCliente(cliente: string, reserva: string) {
+    return (await this.db.query(consulta + " AND a.cliente_id=$1 AND a.id=$2", [cliente, reserva]))
+      .rows[0];
+  }
+  async detalheEquipe(pro: string | null, reserva: string) {
+    return (
+      await this.db.query(
+        consulta + " AND a.id=$1 AND ($2::uuid IS NULL OR a.profissional_id=$2)",
+        [reserva, pro],
+      )
+    ).rows[0];
+  }
+  async daEquipe(
+    pro: string | null,
+    fuso: string,
+    filtros: { inicio: string | null; fim: string | null; status: unknown; busca: unknown },
+  ) {
+    return (
+      await this.db.query(
+        consulta +
+          ` AND ($1::uuid IS NULL OR a.profissional_id=$1)
+     AND ($2::date IS NULL OR a.inicio>=($2::date::timestamp AT TIME ZONE $4))
+     AND ($3::date IS NULL OR a.inicio<(($3::date+1)::timestamp AT TIME ZONE $4))
+     AND ($5::text IS NULL OR a.status=$5) AND ($6::text IS NULL OR c.nome ILIKE '%'||$6||'%')
+     ORDER BY a.inicio DESC`,
+
+        [pro, filtros.inicio, filtros.fim, fuso, filtros.status, filtros.busca],
+      )
+    ).rows;
   }
 }

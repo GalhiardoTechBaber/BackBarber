@@ -3,28 +3,35 @@ import { registrarSessao, sessaoAtiva } from "./sessao";
 import jwt from "jsonwebtoken";
 import type { PoolClient } from "pg";
 import { conferirSenha, versaoSenha } from "./senhas";
+import { ErroHttp } from "../http/ErroHttp";
+import { contaEquipe } from "./contasRepository";
+
 // A audiência da equipe separa esse JWT dos tokens de cliente.
 const parametros = { issuer: "barbearia-auth", audience: "barbearia-api" };
-export class ErroHttp extends Error {
-  constructor(
-    readonly status: number,
-    mensagem: string,
-  ) {
-    super(mensagem);
-  }
+export function credenciaisEquipe(body: Record<string, unknown>) {
+  const { email, senha } = body;
+  if (
+    typeof email !== "string" ||
+    email.length > 254 ||
+    typeof senha !== "string" ||
+    !senha ||
+    senha.length > 256
+  )
+    throw new ErroHttp(400, "Informe e-mail e senha.");
+  return { email: email.trim(), senha };
 }
-export async function login(
+
+export async function loginEquipe(
   db: PoolClient,
   loja: string,
   email: string,
   senha: string,
   segredo: string,
 ) {
-  const conta = (await db.query("SELECT * FROM app.conta_equipe($1)", [email]))
-    .rows[0];
+  const conta = await contaEquipe(db, email);
   if (!(await conferirSenha(senha, conta?.senha_hash)))
     throw new ErroHttp(401, "E-mail ou senha inválidos.");
-  return registrarSessao(db, jwt.sign(
+  const token = jwt.sign(
     {
       barbearia_id: loja,
       email,
@@ -38,14 +45,12 @@ export async function login(
       subject: conta.usuario_id,
       expiresIn: "1h",
     },
-  ));
+  );
+  await registrarSessao(db, token);
+  return token;
 }
-export async function equipe(
-  db: PoolClient,
-  loja: string,
-  token: string,
-  segredo: string,
-) {
+
+export async function equipe(db: PoolClient, loja: string, token: string, segredo: string) {
   let claims;
   try {
     claims = jwt.verify(token, segredo, {
@@ -63,9 +68,7 @@ export async function equipe(
   )
     throw new ErroHttp(403, "Acesso negado.");
   // O papel vem do vínculo atual no banco, para uma mudança de permissão valer na próxima requisição.
-  const conta = (
-    await db.query("SELECT * FROM app.conta_equipe($1)", [claims.email])
-  ).rows[0];
+  const conta = await contaEquipe(db, claims.email);
   if (
     !conta ||
     !(await sessaoAtiva(db, token)) ||
