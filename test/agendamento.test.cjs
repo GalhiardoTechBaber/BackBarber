@@ -16,6 +16,7 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
     "20261208000200_login_agenda.sql",
     "20261208000300_gestao.sql",
     "20261210000100_seguranca_sessoes.sql",
+    "20261210000200_identidade_clientes.sql",
   ]) {
     await db.exec(
       readFileSync(
@@ -81,6 +82,31 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
     }
     return data;
   }
+  process.env.EMAIL_FROM = "equipe@example.test";
+  process.env.GOOGLE_CLIENT_ID = "teste.apps.googleusercontent.com";
+  let link;
+  t.mock.method(require("@aws-sdk/client-sesv2").SESv2Client.prototype, "send", async cmd => {
+    assert.equal(cmd.input.FromEmailAddress, process.env.EMAIL_FROM);
+    link = new URL(cmd.input.Content.Simple.Body.Text.Data.trim().split(/\s+/).pop());
+  });
+  async function cadastrar(dados, loja = "estacao11") {
+    await api("/clientes", { loja, body: dados, status: 202 });
+    assert.equal(link.hostname, loja + ".test");
+    assert.equal(link.pathname, "/estacao11/confirmar-email");
+    if (dados.email === "reserva@example.test" && loja === "estacao11") {
+      const antigo = new URLSearchParams(link.hash.slice(1)).get("token");
+      await db.query("UPDATE app.contas_clientes SET verificacao_expira=now()-interval '1 second' WHERE email=$1", [dados.email]);
+      await api("/auth/confirmar-email", {loja, body: {token: antigo, senha: dados.senha}, status: 400});
+      await api("/auth/reenviar-confirmacao", {loja, body: {email: dados.email}, status: 202});
+      assert.notEqual(new URLSearchParams(link.hash.slice(1)).get("token"), antigo);
+      await api("/auth/confirmar-email", {loja, body: {token: antigo, senha: dados.senha}, status: 400});
+    }
+    const confirmacao = { token: new URLSearchParams(link.hash.slice(1)).get("token"), senha: dados.senha };
+    await api("/auth/confirmar-email", { loja: loja === "outra" ? "estacao11" : "outra", body: confirmacao, status: 400 });
+    await api("/auth/confirmar-email", { loja, body: confirmacao, status: 204 });
+    await api("/auth/confirmar-email", { loja, body: confirmacao, status: 400 });
+    return (await api("/clientes/login", { loja, body: dados })).cookie;
+  }
   const { profissionais, servicos } = await api("/catalogo");
   assert.deepEqual(
     servicos.map((s) => s.nome),
@@ -114,7 +140,7 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
   await api("/clientes", { body: cadastro, headers: { Origin: "https://externo.test" }, status: 403 });
   await api("/clientes", { body: cadastro, headers: { "X-Barbearia-CSRF": "" }, status: 403 });
   await api("/clientes", { body: cadastro, headers: { Origin: "" }, status: 403 });
-  const titular = (await api("/clientes", { body: cadastro, status: 201 })).cookie;
+  const titular = await cadastrar(cadastro);
   const reserva = await api("/agendamentos", { body, cookie: titular, status: 201 });
   assert.equal(Number(reserva.total_centavos), 19500);
   assert.equal(
@@ -157,24 +183,14 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
   );
   const gestor = { cookie };
   const clienteEmail = "cliente@example.test";
-  const cliente = (
-    await api("/clientes", {
-      body: {
-        nome: "Cliente",
-        telefone: "11991112222",
-        email: clienteEmail,
-        senha,
-      },
-      status: 201,
-    })
-  ).cookie;
+  const cliente = await cadastrar({ nome: "Cliente", telefone: "11991112222", email: clienteEmail, senha });
   assert.equal(
     (await api("/clientes/me", { cookie: cliente })).email,
     clienteEmail,
   );
   await api("/clientes/login", { body: { email: clienteEmail, senha } });
   await api("/clientes/me", { cookie: cliente, loja: "outra", status: 401 });
-  const outraSessao = (await api("/clientes", { loja: "outra", body: cadastro, status: 201 })).cookie;
+  const outraSessao = await cadastrar(cadastro, "outra");
   await api("/clientes/me", { loja: "outra", cookie: outraSessao.split("=")[0] + "=" + cliente.split("=")[1], status: 403 });
   await api("/gestao/me", { cookie: cliente, status: 401 });
   const reservaCliente = await api("/clientes/me/agendamentos", {
@@ -273,15 +289,6 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
     status: 201,
   });
   await api("/gestao/bloqueios/" + bl.id, { cookie, method: "DELETE" });
-  process.env.SMTP_URL = "smtp://local.invalid";
-  process.env.EMAIL_FROM = "equipe@example.test";
-  process.env.RESET_BASE_URL = "https://example.test/redefinir";
-  let link;
-  t.mock.method(require("nodemailer"), "createTransport", () => ({
-    sendMail: async (m) => {
-      link = new URL(m.text.split(" ").pop());
-    },
-  }));
   await api("/auth/recuperar", { body: { email: clienteEmail }, status: 202 });
   const reset = {
     token: new URLSearchParams(link.hash.slice(1)).get("token"),
@@ -318,6 +325,38 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
   assert.match(saida.cookies[0], /Expires=Thu, 01 Jan 1970/);
   assert.equal((await evento("GET", "/gestao/me", cookieLambda)).statusCode, 401);
 
+  const membro = await api("/login", { body: {email, senha} });
+  await api("/auth/recuperar", { body: { tipo: "equipe", email }, status: 202 });
+  const linkAnterior = new URLSearchParams(link.hash.slice(1)).get("token");
+  await api("/auth/alterar-senha", {cookie: membro.cookie, body: {tipo: "equipe", senhaAtual: senha, senha: senha+"equipe"}, status: 204});
+  await api("/auth/redefinir", {body: {token: linkAnterior, senha}, status: 400});
+  await api("/gestao/me", {cookie: membro.cookie, status: 401});
+  await api("/login", {body: {email, senha: senha+"equipe"}});
+  const senhaNova = senha + "atualizada";
+  const reentrada = await api("/clientes/login", { body: {email: clienteEmail, senha: reset.senha} });
+  await api("/auth/alterar-senha", { cookie: reentrada.cookie, body: { tipo: "cliente", senhaAtual: "errada", senha: senhaNova }, status: 400 });
+  await api("/auth/alterar-senha", { cookie: reentrada.cookie, body: { tipo: "cliente", senhaAtual: reset.senha, senha: senhaNova }, status: 204 });
+  await api("/clientes/me", { cookie: reentrada.cookie, status: 401 });
+  await api("/clientes/login", { body: {email: clienteEmail, senha: senhaNova} });
+  const google = require("google-auth-library").OAuth2Client.prototype;
+  t.mock.method(google, "verifyIdToken", async ({idToken, audience}) => {
+    assert.equal(audience, process.env.GOOGLE_CLIENT_ID);
+    if (idToken === "invalido") throw Error("invalid signature");
+    return { getPayload: () => ({ sub: idToken, email: idToken === "colisao" ? clienteEmail : "cliente@gmail.com",
+      hd: idToken === "colisao" ? "example.test" : undefined, email_verified: idToken !== "pendente" }) };
+  });
+  for (const [credential,status] of [["invalido",401],["pendente",401],["colisao",409],["conta",204],["conta",204]]) {
+    const sessao = await api("/clientes/google", { body: {credential}, status });
+    if (status === 204) {
+      const perfilGoogle = await api("/clientes/me", { cookie: sessao.cookie });
+      assert.equal(perfilGoogle.email, "cliente@gmail.com");
+      assert.equal(perfilGoogle.usa_google, true);
+      await api("/gestao/me", {cookie: sessao.cookie, status: 401});
+    }
+  }
+  const ultimoLink = link;
+  await api("/auth/recuperar", {body: {email: "cliente@gmail.com"}, status: 202});
+  assert.equal(link, ultimoLink);
   // Outra instância do Express compartilha o limite, como dois ambientes Lambda.
   const segundo = await new Promise(resolve => {
     const srv = criarApp(pool, segredo, origens).listen(0, "127.0.0.1", () => resolve(srv));

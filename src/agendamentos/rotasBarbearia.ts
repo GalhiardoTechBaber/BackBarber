@@ -17,9 +17,11 @@ export function rotasBarbearia(pool: Pool, segredo: string) {
   const router = Router({ mergeParams: true });
   const porLoja = transacaoLoja(pool);
   // Registra os limites antes das rotas finais. Só uma requisição abaixo do limite segue com next().
-  router.post(["/login", "/clientes/login"], limitar(porLoja, segredo, "login", 30, 10));
+  router.post(["/login", "/clientes/login", "/clientes/google"], limitar(porLoja, segredo, "login", 30, 10));
   router.post("/clientes", limitar(porLoja, segredo, "cadastro", 12));
-  router.post("/auth/recuperar", limitar(porLoja, segredo, "recuperar", 12, 3));
+  router.post(["/auth/recuperar", "/auth/reenviar-confirmacao"], limitar(porLoja, segredo, "recuperar", 12, 3));
+  router.post("/auth/confirmar-email", limitar(porLoja, segredo, "confirmacao", 20));
+  router.post("/auth/alterar-senha", limitar(porLoja, segredo, "alterar", 12));
   router.post("/auth/redefinir", limitar(porLoja, segredo, "redefinir", 12));
   router.post(["/agendamentos", "/clientes/me/agendamentos", "/clientes/me/agendamentos/:id/reagendar"],
     limitar(porLoja, segredo, "reserva", 30));
@@ -33,6 +35,7 @@ export function rotasBarbearia(pool: Pool, segredo: string) {
   router.get("/catalogo", async (req, res) => {
     res.json(
       await porLoja(req, async (db, loja) => ({
+        googleClientId: process.env.GOOGLE_CLIENT_ID || null,
         nome: loja.nome,
         fuso: loja.fuso,
         ...(await new AgendamentoRepository(db).catalogo()),

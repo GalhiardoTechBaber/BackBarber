@@ -41,7 +41,7 @@ export async function clienteAtual(
     throw new ErroHttp(403, "Acesso negado.");
   const conta = (
     await db.query(
-      "SELECT senha_hash FROM app.contas_clientes WHERE cliente_id=$1",
+      "SELECT senha_hash FROM app.contas_clientes WHERE cliente_id=$1 AND email_verificado_em IS NOT NULL",
       [claims.sub],
     )
   ).rows[0];

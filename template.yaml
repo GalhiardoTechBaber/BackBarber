@@ -11,11 +11,24 @@ Parameters:
     Type: String
     Default: ''
     Description: Origens HTTPS das lojas separadas por virgulas
+  EmailIdentity:
+    Type: String
+    Default: ''
+    Description: Identidade verificada no SES nesta regiao (dominio ou email)
+  EmailFrom:
+    Type: String
+    Default: ''
+    Description: Endereco remetente da identidade SES
+  GoogleClientId:
+    Type: String
+    Default: ''
+    Description: ID publico do cliente OAuth Web do Google
   ExecutionRoleArn:
     Type: String
     Default: ''
     Description: ARN de um papel existente, como LabRole no Learner Lab
 Conditions:
+  UsarSes: !Not [!Equals [!Ref EmailIdentity, '']]
   # Se ExecutionRoleArn vier preenchido, a Lambda usa o papel informado, como o LabRole.
   CriarPapel: !Equals [!Ref ExecutionRoleArn, '']
 Resources:
@@ -52,6 +65,19 @@ Resources:
               - Effect: Allow
                 Action: ssm:GetParameter
                 Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ConfigParameter}'
+        - !If
+          - UsarSes
+          - PolicyName: EnviarEmailDaBarbearia
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: ses:SendEmail
+                  Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${EmailIdentity}'
+                  Condition:
+                    StringEquals:
+                      ses:FromAddress: !Ref EmailFrom
+          - !Ref AWS::NoValue
   ApiFunction:
     Type: AWS::Serverless::Function
     Metadata:
@@ -73,6 +99,8 @@ Resources:
         Variables:
           # A Lambda recebe o caminho do parâmetro e carrega os segredos ao iniciar.
           CONFIG_PARAMETER: !Ref ConfigParameter
+          EMAIL_FROM: !Ref EmailFrom
+          GOOGLE_CLIENT_ID: !Ref GoogleClientId
           FRONTEND_ORIGINS: !Ref FrontendOrigins
       Events:
         ApiRoutes:
