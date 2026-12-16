@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test/agendamento.test.cjs",
+    "test": "npm run build && node --test \"test/*.test.cjs\"",
     "db:cadastrar-gestor": "node --env-file=.env.setup scripts/cadastrar-gestor.cjs",
     "db:verificar": "node --env-file-if-exists=.env scripts/verificar-conexao.cjs",
     "db:preparar-loja": "node --env-file-if-exists=.env.setup scripts/preparar-loja.cjs",

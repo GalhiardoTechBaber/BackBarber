@@ -182,6 +182,19 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
     [email],
   );
   const gestor = { cookie };
+  assert.deepEqual(await api("/auth/sessao", { cookie: titular + "; " + cookie }), {
+    cliente: true, equipe: true,
+  });
+  assert.deepEqual((await api("/clientes/me/agendamentos", {cookie: titular})).map(r => r.id), [reserva.id]);
+  await api("/gestao/agendamentos/" + reserva.id, {cookie: colega.cookie, status: 404});
+  assert.deepEqual(await api("/gestao/agendamentos", {cookie: colega.cookie}), []);
+  const filtro = new URLSearchParams({de: dia, ate: dia, busca: "teste", status: "confirmado"});
+  const encontrados = await api("/gestao/agendamentos?" + filtro, gestor);
+  assert.deepEqual(encontrados.map(r => r.id), [reserva.id]);
+  assert.deepEqual(encontrados[0].servicos.map(s => s.id), servicoIds);
+  // A criação da ficha de balcão e a reserva precisam ser atômicas.
+  await api("/gestao/agendamentos", { cookie, body, status: 409 });
+  assert.equal((await db.query("SELECT count(*)::int n FROM app.clientes")).rows[0].n, 1);
   const clienteEmail = "cliente@example.test";
   const cliente = await cadastrar({ nome: "Cliente", telefone: "11991112222", email: clienteEmail, senha });
   assert.equal(
@@ -211,6 +224,13 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
     "/clientes/me/agendamentos/" + reservaCliente.id + "/reagendar",
     { cookie: cliente, body: { ...body, inicio: livres[1] } },
   );
+  const balcao = await api("/gestao/agendamentos", {
+    cookie, body: { ...body, inicio: livres.at(-1) }, status: 201,
+  });
+  const transferida = await api("/gestao/agendamentos/" + balcao.id + "/reagendar", {
+    cookie, body: { ...body, inicio: livres.at(-2) },
+  });
+  await api("/gestao/agendamentos/" + transferida.id + "/cancelar", {cookie, body: {}});
   await api("/clientes/me/agendamentos/" + remarcada.id + "/cancelar", {
     cookie: cliente,
     body: {},
@@ -253,6 +273,15 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
     servicoIds: [servico.id],
     horarios: [{ dia_semana: 1, inicio: "08:00", fim: "18:00" }],
   };
+  const atualizado = await api("/gestao/servicos/" + servico.id, {
+    cookie, method: "PUT", body: { ...servico, preco_centavos: 3690 },
+  });
+  assert.equal(atualizado.preco_centavos, 3690);
+  const turnosInvalidos = [...proBody.horarios, ...proBody.horarios];
+  await api("/gestao/profissionais", {
+    cookie, body: {...proBody, horarios: turnosInvalidos}, status: 400,
+  });
+  assert.equal((await api("/gestao/profissionais", gestor)).some(p => p.email === proBody.email), false);
   const novo = await api("/gestao/profissionais", {
     cookie,
     body: proBody,
@@ -288,7 +317,11 @@ test("reserva única com dois serviços, isolamento e conflito de agenda", async
     },
     status: 201,
   });
+  assert.deepEqual((await api("/gestao/bloqueios", gestor)).map(b => b.id), [bl.id]);
+  assert.deepEqual(await api("/gestao/bloqueios", {cookie: colega.cookie}), []);
+  await api("/gestao/bloqueios/" + bl.id, {cookie: colega.cookie, method: "DELETE", status: 404});
   await api("/gestao/bloqueios/" + bl.id, { cookie, method: "DELETE" });
+  assert.deepEqual(await api("/gestao/bloqueios", gestor), []);
   await api("/auth/recuperar", { body: { email: clienteEmail }, status: 202 });
   const reset = {
     token: new URLSearchParams(link.hash.slice(1)).get("token"),
